@@ -51,11 +51,15 @@ function Dashboard() {
   const { userId } = Route.useRouteContext();
   const [title, setTitle] = useState("");
   const [rawText, setRawText] = useState("");
-  const [subjectType, setSubjectType] = useState<"gk_english" | "math" | "subjective">(
+  const [subjectType, setSubjectType] = useState<"gk_english" | "math" | "subjective" | "pdf">(
     "gk_english",
   );
   const [solutionLength, setSolutionLength] = useState<"normal" | "long">("normal");
   const [optionCount, setOptionCount] = useState<4 | 5>(4);
+  const isPdf = subjectType === "pdf";
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [pdfProgress, setPdfProgress] = useState({ done: 0, total: 0 });
+  const [pdfError, setPdfError] = useState<string | null>(null);
 
   const { data: batches, error: batchesErr } = useQuery({
     queryKey: ["batches", userId],
@@ -78,12 +82,13 @@ function Dashboard() {
   });
 
   const create = useMutation({
-    mutationFn: () =>
+    mutationFn: (pdf?: { title: string; rawText: string }) =>
       createBatch({
         data: {
-          title: title || `Batch ${new Date().toLocaleString()}`,
-          rawText,
-          subjectType,
+          title: pdf?.title || title || `Batch ${new Date().toLocaleString()}`,
+          rawText: pdf?.rawText ?? rawText,
+          // PDF questions are solved exactly like General (any language).
+          subjectType: subjectType === "pdf" ? "gk_english" : subjectType,
           solutionLength,
           optionCount,
         },
@@ -129,6 +134,40 @@ function Dashboard() {
   const overLimit =
     (remaining !== null && detected > remaining) ||
     (apiRemaining !== null && detected > apiRemaining);
+
+  async function handlePdfUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const input = e.target;
+    const file = input.files?.[0];
+    input.value = ""; // allow choosing the same file again
+    if (!file) return;
+    if (file.type && file.type !== "application/pdf" && !/\.pdf$/i.test(file.name)) {
+      setPdfError("Please choose a PDF file.");
+      return;
+    }
+    setPdfError(null);
+    setPdfBusy(true);
+    try {
+      const { pdfToText } = await import("@/lib/pdf-to-text");
+      const text = await pdfToText(file, (done, total) => setPdfProgress({ done, total }));
+      const count = parseQuestions(text).length;
+      if (count === 0) {
+        throw new Error("No questions were found in this PDF.");
+      }
+      if (
+        (remaining !== null && count > remaining) ||
+        (apiRemaining !== null && count > apiRemaining)
+      ) {
+        throw new Error(`This PDF has ${count} questions, which exceeds your remaining quota.`);
+      }
+      const pdfTitle = title || file.name.replace(/\.[^/.]+$/, "");
+      await create.mutateAsync({ title: pdfTitle, rawText: text });
+    } catch (cause) {
+      console.error(cause);
+      setPdfError(cause instanceof Error ? cause.message : "Could not read this PDF.");
+    } finally {
+      setPdfBusy(false);
+    }
+  }
 
   return (
     <div className="space-y-8">
@@ -186,12 +225,13 @@ function Dashboard() {
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label className="text-xs font-medium">Subject type</Label>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <Button
                   type="button"
                   size="sm"
                   variant={subjectType === "gk_english" ? "default" : "outline"}
                   onClick={() => setSubjectType("gk_english")}
+                  disabled={pdfBusy}
                   className="flex-1"
                 >
                   General (any language)
@@ -201,6 +241,7 @@ function Dashboard() {
                   size="sm"
                   variant={subjectType === "math" ? "default" : "outline"}
                   onClick={() => setSubjectType("math")}
+                  disabled={pdfBusy}
                   className="flex-1"
                 >
                   Math
@@ -210,10 +251,22 @@ function Dashboard() {
                   size="sm"
                   variant={subjectType === "subjective" ? "default" : "outline"}
                   onClick={() => setSubjectType("subjective")}
+                  disabled={pdfBusy}
                   className="flex-1"
                   title="Reading passage sets: the paragraph at the top is kept"
                 >
                   Subjective
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={subjectType === "pdf" ? "default" : "outline"}
+                  onClick={() => setSubjectType("pdf")}
+                  disabled={pdfBusy}
+                  className="flex-1"
+                  title="Upload a PDF: its questions are read and solved directly"
+                >
+                  PDF to MCQ
                 </Button>
               </div>
             </div>
@@ -264,35 +317,75 @@ function Dashboard() {
               </div>
             </div>
           </div>
-          <Textarea
-            className="min-h-[300px] font-mono text-sm"
-            placeholder="Paste MCQs here…"
-            value={rawText}
-            onChange={(e) => setRawText(e.target.value)}
-          />
-          <div className="flex justify-between items-center">
-            <div className="text-xs text-muted-foreground">
-              {rawText.trim() ? (
-                <>
-                  {detected} questions detected
-                  {overLimit && (
-                    <span className="ml-1 text-destructive">
-                      · exceeds your remaining quota ({(remaining ?? 0).toLocaleString()} left)
-                    </span>
-                  )}
-                </>
-              ) : (
-                "Waiting for input…"
+          {isPdf ? (
+            <div className="space-y-2">
+              <div className="relative border-2 border-dashed border-border/60 hover:border-primary/50 rounded-xl p-10 flex flex-col items-center justify-center text-center bg-secondary/5 hover:bg-secondary/10 transition-all">
+                <input
+                  type="file"
+                  accept="application/pdf,.pdf"
+                  onChange={handlePdfUpload}
+                  disabled={pdfBusy || create.isPending}
+                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer disabled:cursor-not-allowed"
+                />
+                <p className="text-sm font-medium pointer-events-none">
+                  {pdfBusy ? "Reading PDF…" : "Click or drag a PDF file here"}
+                </p>
+                <p className="text-xs text-muted-foreground mt-1 pointer-events-none">
+                  Questions are read from the PDF and solved with {optionCount} options.
+                </p>
+              </div>
+              {pdfBusy && (
+                <div className="flex items-center gap-2 text-xs">
+                  <div className="h-1.5 flex-1 bg-secondary rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-primary transition-all duration-300"
+                      style={{
+                        width: `${(pdfProgress.done / Math.max(1, pdfProgress.total)) * 100}%`,
+                      }}
+                    />
+                  </div>
+                  <span className="tabular-nums">
+                    {create.isPending
+                      ? "Starting…"
+                      : `Reading page ${pdfProgress.done} / ${pdfProgress.total}`}
+                  </span>
+                </div>
               )}
+              {pdfError && <p className="text-sm text-destructive">{pdfError}</p>}
             </div>
-            <Button
-              size="lg"
-              disabled={!rawText.trim() || create.isPending || overLimit}
-              onClick={() => create.mutate()}
-            >
-              {create.isPending ? "Starting…" : "Process batch"}
-            </Button>
-          </div>
+          ) : (
+            <Textarea
+              className="min-h-[300px] font-mono text-sm"
+              placeholder="Paste MCQs here…"
+              value={rawText}
+              onChange={(e) => setRawText(e.target.value)}
+            />
+          )}
+          {!isPdf && (
+            <div className="flex justify-between items-center">
+              <div className="text-xs text-muted-foreground">
+                {rawText.trim() ? (
+                  <>
+                    {detected} questions detected
+                    {overLimit && (
+                      <span className="ml-1 text-destructive">
+                        · exceeds your remaining quota ({(remaining ?? 0).toLocaleString()} left)
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  "Waiting for input…"
+                )}
+              </div>
+              <Button
+                size="lg"
+                disabled={!rawText.trim() || create.isPending || overLimit}
+                onClick={() => create.mutate(undefined)}
+              >
+                {create.isPending ? "Starting…" : "Process batch"}
+              </Button>
+            </div>
+          )}
         </CardContent>
       </Card>
 
