@@ -491,6 +491,13 @@ export function recodeSwappedMatchCodes(s: string): string {
   const firstOpt = head.findIndex((l, i) => i > bAt && /^[A-H]\.\s/.test(l));
   if (firstOpt < 0) return s;
   const colB = head.slice(bAt + 1, firstOpt).filter((l) => l.trim());
+  // A "कूट:" / "Code:" / "सही कूट चुनिए:" heading may sit between Column B and the options.
+  while (
+    colB.length &&
+    /[:：]\s*$/.test(colB[colB.length - 1]) &&
+    !/^\s*\d/.test(colB[colB.length - 1])
+  )
+    colB.pop();
   if (colA.length < 2 || colB.length < 2) return s;
   if (!colA.every((l) => /^\s*[a-h]\.\s+\S/.test(l))) return s;
   if (!colB.every((l) => /^\s*\d{1,2}\s+\S/.test(l))) return s;
