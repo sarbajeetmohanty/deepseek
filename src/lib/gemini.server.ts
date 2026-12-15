@@ -466,9 +466,59 @@ export function sanitizeAiOutput(
     }
     s = lines.join("\n");
   }
+  s = recodeSwappedMatchCodes(s);
   // Collapse 3+ blank lines.
   s = s.replace(/\n{3,}/g, "\n\n").trim();
   return s;
+}
+
+/**
+ * The house layout labels Column A "a. b. c." and Column B "1 2 3". A source
+ * whose rows were "1 ऋग्वेद — (a) गंधर्ववेद" is converted to that layout, but its
+ * option codes still read "1-(c), 2-(a)" (Column A number - Column B letter),
+ * which no longer matches the labels. Re-code them the way the model is told
+ * to: "1-(c)" -> "a-3". Runs only when EVERY option is such a code and every
+ * number/letter fits the table, so any other question is left untouched.
+ */
+export function recodeSwappedMatchCodes(s: string): string {
+  const ansAt = s.search(/^Answer\s*:/m);
+  if (ansAt <= 0) return s;
+  const head = s.slice(0, ansAt).split("\n");
+  const aAt = head.findIndex((l) => /^\s*Column\s*A\s*:/i.test(l));
+  const bAt = head.findIndex((l) => /^\s*Column\s*B\s*:/i.test(l));
+  if (aAt < 0 || bAt <= aAt) return s;
+  const colA = head.slice(aAt + 1, bAt).filter((l) => l.trim());
+  const firstOpt = head.findIndex((l, i) => i > bAt && /^[A-H]\.\s/.test(l));
+  if (firstOpt < 0) return s;
+  const colB = head.slice(bAt + 1, firstOpt).filter((l) => l.trim());
+  if (colA.length < 2 || colB.length < 2) return s;
+  if (!colA.every((l) => /^\s*[a-h]\.\s+\S/.test(l))) return s;
+  if (!colB.every((l) => /^\s*\d{1,2}\s+\S/.test(l))) return s;
+
+  const PAIR = /(\d{1,2})\s*[-–—:]\s*\(?([a-h])\)?/gi;
+  const CODE_LINE = /^(?:\s*\d{1,2}\s*[-–—:]\s*\(?[a-h]\)?\s*[,;]?)+\s*$/i;
+  const optIdx = head
+    .map((l, i) => (i >= firstOpt && /^[A-H]\.\s/.test(l) ? i : -1))
+    .filter((i) => i >= 0);
+  if (optIdx.length < 2) return s;
+  for (const i of optIdx) if (!CODE_LINE.test(head[i].replace(/^[A-H]\.\s*/, ""))) return s;
+
+  const recoded: string[] = [];
+  for (const i of optIdx) {
+    const label = head[i].match(/^[A-H]\.\s*/)![0];
+    const pairs: string[] = [];
+    for (const m of head[i].slice(label.length).matchAll(PAIR)) {
+      const n = Number(m[1]);
+      const b = m[2].toLowerCase().charCodeAt(0) - 96;
+      if (n < 1 || n > colA.length || b < 1 || b > colB.length) return s;
+      pairs.push(`${String.fromCharCode(96 + n)}-${b}`);
+    }
+    recoded.push(`${label}${pairs.join(", ")}`);
+  }
+  optIdx.forEach((i, k) => {
+    head[i] = recoded[k];
+  });
+  return head.join("\n") + s.slice(ansAt);
 }
 
 // ============================================================================

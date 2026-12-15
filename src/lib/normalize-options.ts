@@ -295,6 +295,19 @@ export function splitHorizontalOptions(text: string): string {
     const initialMap = new Map<string, string>();
     let initCounter = 0;
 
+    // A line that starts with a row/statement number ("2 सामवेद — (b) शिल्पवेद") is a
+    // match-table row: its lowercase "(b)" is the Column B item, never an option.
+    // Splitting there turned the row's right half into a fake "B." option. Only the
+    // lowercase labels are shielded; a capital "D. 1" glued after a number still splits.
+    // (During translation the row number travels as a "__STMT_2__" placeholder.)
+    if (/^\s*(?:\(?\d{1,2}\)?[.)]?|_*STMT_\d{1,2}_*)\s+\S/.test(line)) {
+      processedLine = processedLine.replace(/\([b-h]\)|(?<![A-Za-z])[b-h]\)/g, (m) => {
+        const key = `__ROW_LABEL_${initCounter++}__`;
+        initialMap.set(key, m);
+        return key;
+      });
+    }
+
     // 1. Protect Hindi initials everywhere: "बी.बी.", "आर.डी.", "वी.एस.", "बी. लाल", "डी. बनर्जी", "ए. कनिंघम", "एस.आर. राव"
     // In Hindi, Devanagari letters with dots before names are ALWAYS person initials, NEVER option labels!
     processedLine = processedLine.replace(

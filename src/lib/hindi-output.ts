@@ -352,6 +352,8 @@ export function rebuildQuestion(
       const own = ln.prefix.trim().match(/^\(?(\d{1,2}|[a-h])\)?[.)]?$/i);
       if (own) {
         hiText = hiText.replace(new RegExp(`^\\(?${own[1]}\\)?\\s*[.)]?\\s+`, "i"), "");
+        // A source bullet ("* जिला") under the model's number would print "1 * जिला".
+        hiText = hiText.replace(/^[*•●▪◦]\s+/, "");
       }
       ln.content = label + hiText;
       ln.keep = true;
