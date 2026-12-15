@@ -17,6 +17,7 @@ import {
   normalizeAnswerInText,
   healCorruptedMatchTitle,
   splitHorizontalOptions,
+  isOptionCodeLine,
 } from "./normalize-options";
 
 const FONT = "Noto Sans Devanagari";
@@ -57,7 +58,7 @@ function parseFormatted(text: string, isMath: boolean): (Paragraph | Table)[] {
     "$1\n",
   );
   cleanText = cleanText.replace(
-    /([।\?!;]|(?<!\d)\.(?!\d))\s*(?=(?:[2-9]|10|\((?:[2-9]|10|i{1,3}|iv|v)\))[.)]?\s+[^\s\d])/g,
+    /([।\?!;]|(?<!\d)\.(?!\d))\s*(?=(?:[2-9]|10|\((?:[2-9]|10|i{1,3}|iv|v)\))[.)]?\s+[^\s\d\-–—])/g,
     "$1\n",
   );
   cleanText = cleanText.replace(
@@ -196,7 +197,7 @@ function parseFormatted(text: string, isMath: boolean): (Paragraph | Table)[] {
       }
       if (!/^\s*(?:Answer|Ans|उत्तर|Solution|Sol|हल|समाधान|Code|Codes|कूट|कोड)/i.test(line)) {
         const parts = line.split(dashSplitRegex);
-        if (parts.length >= 2 && leftItemRegex.test(parts[0])) {
+        if (parts.length >= 2 && leftItemRegex.test(parts[0]) && !isOptionCodeLine(line)) {
           let startIndex = i;
           while (startIndex > 0) {
             const prev = cleanLines[startIndex - 1].trim();
@@ -238,7 +239,7 @@ function parseFormatted(text: string, isMath: boolean): (Paragraph | Table)[] {
               continue;
             }
             const p = curr.split(dashSplitRegex);
-            if (p.length >= 2 && leftItemRegex.test(p[0])) {
+            if (p.length >= 2 && leftItemRegex.test(p[0]) && !isOptionCodeLine(curr)) {
               colAItems.push(p[0].trim());
               colBItems.push(p.slice(1).join(" - ").trim());
             } else if (p.length === 1 && p[0] === "") {

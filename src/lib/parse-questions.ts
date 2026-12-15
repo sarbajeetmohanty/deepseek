@@ -1,6 +1,29 @@
 // Parses a raw pasted MCQ dump into individual question blocks.
 // A question starts with a line beginning with `<number>.`, `Q<number>`, or `<number> ` (when followed by options)
 // and ends before the next such line.
+
+// Chat-export prefix on a pasted line, in either WhatsApp format:
+//   "[11-07-2026 14:05] TEX QR: ..."  and  "[12/15/2026 1:13 PM] 73 BPSC DAROGA BSSC POLICE: ..."
+// The second form was not recognised, so a question pasted after it was glued
+// onto the previous question and silently never solved.
+const CHAT_DATE =
+  /^\s*\[\d{1,2}[-./]\d{1,2}[-./]\d{2,4},?\s+\d{1,2}:\d{2}(?::\d{2})?\s*(?:[AaPp]\.?[Mm]\.?)?\]\s*/;
+
+/** Remove a chat-export prefix (date, then the sender's name) from one line. */
+export function stripChatPrefix(line: string): string {
+  const m = line.match(CHAT_DATE);
+  if (!m) return line;
+  const rest = line.slice(m[0].length);
+  // Sender name up to the first colon - but never eat a question that follows a
+  // stamp with no sender ("Q53. ... कीजिए:"), so a name may not look like a
+  // question number ("Q53.", "53.", "53)"). "73 BPSC ..." is a name, not "73.".
+  // Same character class as the original rule (plus a few name punctuation marks),
+  // so Hindi question text ending in ":" is never mistaken for a sender name.
+  const name = rest.match(/^([A-Za-z0-9_ \-.+()&'@]{1,60}):\s*/);
+  if (name && !/^\s*(?:Q\.?\s*)?\d{1,4}\s*[.):]/i.test(name[1])) return rest.slice(name[0].length);
+  return rest;
+}
+
 export function parseQuestions(raw: string): { idx: number; text: string }[] {
   if (typeof raw !== "string") return [];
   const normalized = raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
@@ -19,10 +42,7 @@ export function parseQuestions(raw: string): { idx: number; text: string }[] {
 
   for (let i = 0; i < lines.length; i++) {
     // Strip chat-log timestamps like "[11-07-2026 14:05] TEX QR:" without dropping the rest of the line
-    const line = (lines[i] ?? "").replace(
-      /^\[\d{2}[-./]\d{2}[-./]\d{4}\s+\d{2}:\d{2}(?::\d{2})?\]\s*(?:[A-Za-z0-9_ \-]+:\s*)?/,
-      "",
-    );
+    const line = stripChatPrefix(lines[i] ?? "");
     if (!line.trim()) continue;
 
     const m = line.match(startRe);
@@ -46,7 +66,7 @@ export function parseQuestions(raw: string): { idx: number; text: string }[] {
           // Line has no punctuation after number (e.g. "1 संख्या...", "2 संख्या...")
           let hasOptsAhead = false;
           for (let k = i + 1; k < lines.length && k < i + 15; k++) {
-            const nextL = lines[k].trim();
+            const nextL = stripChatPrefix(lines[k]).trim();
             if (!nextL) continue;
             if (startRe.test(nextL)) break;
             if (
@@ -141,7 +161,7 @@ export function parseQuestions(raw: string): { idx: number; text: string }[] {
           // Look ahead to check if candidate line is followed by options (meaning it's an MCQ question)
           let hasOptsAhead = false;
           for (let k = i + 1; k < lines.length && k < i + 15; k++) {
-            const nextL = lines[k].trim();
+            const nextL = stripChatPrefix(lines[k]).trim();
             if (!nextL) continue;
             if (startRe.test(nextL)) break;
             if (

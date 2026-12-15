@@ -15,6 +15,7 @@ import { getDeepseekApiKey } from "./settings.functions";
 import { gtranslate, normalizeTranslated } from "./translate.functions";
 import { protectOptionsForTranslation } from "./normalize-options";
 import { latexToText } from "./latex-to-text";
+import { assembleHindiOutput, restoreMissingFifthOption } from "./hindi-output";
 import {
   sanitizeAiOutput,
   UNIFIED_SYSTEM_PROMPT_GK_NORMAL,
@@ -347,20 +348,39 @@ export async function solveWithDeepSeek({
 
   // English out -> Hindi, matching the language the question arrived in.
   //
-  // The option labels MUST be shielded on this leg. Measured on a real answer,
-  // an unprotected en->hi pass transliterates them into Devanagari - "B." comes
-  // back as "बी.", "Answer:" as "उत्तर:" - which breaks both the required output
-  // format and the answer-key parsing downstream. protectOptionsForTranslation
-  // swaps them for sentinels Google leaves alone and normalizeTranslated puts
-  // them back. (The inbound hi->en leg needs none of this: "(A)" was verified to
-  // survive that direction untouched.)
+  // The question and options are NOT translated back any more: the user's own
+  // original lines are put back in the model's layout, and only the solution is
+  // translated (assembleHindiOutput). Translating the whole answer back rewrote
+  // the question ("सुमेलित" -> "सारांशित"), turned option codes "a-1" into
+  // "ए-1", and sometimes scrambled option labels. This touches only the free
+  // Google leg; the DeepSeek request above is unchanged, so cost is unchanged.
+  //
+  // If the answer cannot be split safely, the previous whole-text translation
+  // runs exactly as before. Its option labels MUST be shielded: an unprotected
+  // en->hi pass transliterates "B." to "बी." and "Answer:" to "उत्तर:", which
+  // breaks the format and the answer-key parsing downstream.
   if (hindi) {
-    try {
-      const translated = await gtranslate(protectOptionsForTranslation(out), "en", "hi");
-      out = normalizeTranslated(translated, idx);
-    } catch {
-      // Keep the English answer rather than failing the question outright.
+    let assembled: string | null = null;
+    if (forModel !== cleaned) {
+      try {
+        assembled = await assembleHindiOutput(out, cleaned, forModel, gtranslate);
+      } catch {
+        assembled = null;
+      }
     }
+    if (assembled !== null) {
+      out = normalizeTranslated(assembled, idx);
+    } else {
+      try {
+        const translated = await gtranslate(protectOptionsForTranslation(out), "en", "hi");
+        out = normalizeTranslated(translated, idx);
+      } catch {
+        // Keep the English answer rather than failing the question outright.
+      }
+    }
+  } else {
+    // English questions keep the model's text; only a dropped fifth option is restored.
+    out = restoreMissingFifthOption(out, cleaned);
   }
 
   return { text: sanitizeAiOutput(latexToText(out), idx, subjectType), apiCalls };

@@ -142,7 +142,7 @@ export function normalizeTranslated(text: string, idx: number): string {
     "$1\n",
   );
   s = s.replace(
-    /([।\?!;]|(?<!\d)\.(?!\d))\s*(?=(?:[2-9]|10|\((?:[2-9]|10|i{1,3}|iv|v)\))\s*[.,):\-–—]?\s+[^\s\d])/g,
+    /([।\?!;]|(?<!\d)\.(?!\d))\s*(?=(?:[2-9]|10|\((?:[2-9]|10|i{1,3}|iv|v)\))\s*[.,):\-–—]?\s+[^\s\d\-–—])/g,
     "$1\n",
   );
   s = s.replace(
@@ -199,7 +199,8 @@ export function normalizeTranslated(text: string, idx: number): string {
   // Normalize step labels emitted by translation ("Step 1:", "चरण 1:", etc.) to "1 "
   s = s.replace(/(?:^|\n)\s*(?:Step|Chran|Pad|चरण|पद)\s*(\d+)\s*[:.\-)]\s*/gi, "\n$1 ");
   // Break inline numbered steps onto their own line ("... .  2. ..." -> newline, never splitting decimals)
-  s = s.replace(/((?<!\d)\.\s+)(?=\d{1,2}\s+[^\s\d])/g, ".\n");
+  // A number followed by " - " is an ordering code ("A. 2 - 1 - 3 - 4"), never a step.
+  s = s.replace(/((?<!\d)\.\s+)(?=\d{1,2}\s+[^\s\d\-–—])/g, ".\n");
   // Clean dots after step numbers in Solution
   const solMatch = s.match(/(Solution:[\s\S]*)/i);
   if (solMatch) {

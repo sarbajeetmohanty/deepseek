@@ -14,6 +14,7 @@ import {
   protectOptionsForTranslation,
   healCorruptedMatchTitle,
   splitHorizontalOptions,
+  isOptionCodeLine,
 } from "./normalize-options";
 
 // ============================================================================
@@ -252,7 +253,7 @@ export function sanitizeAiOutput(
   // Break inline numbered statements inside question body before options (protect decimal numbers!)
   s = s.replace(/([:：])\s*(?=(?:[1-9]|10|\((?:[1-9]|10|i{1,3}|iv|v)\))[.)]?\s+)/g, "$1\n");
   s = s.replace(
-    /([।\?!;]|(?<!\d)\.(?!\d))\s*(?=(?:[2-9]|10|\((?:[2-9]|10|i{1,3}|iv|v)\))[.)]?\s+[^\s\d])/g,
+    /([।\?!;]|(?<!\d)\.(?!\d))\s*(?=(?:[2-9]|10|\((?:[2-9]|10|i{1,3}|iv|v)\))[.)]?\s+[^\s\d\-–—])/g,
     "$1\n",
   );
   s = s.replace(
@@ -297,7 +298,7 @@ export function sanitizeAiOutput(
       }
       if (!/^\s*(?:Answer|Ans|उत्तर|Solution|Sol|हल|समाधान|Code|Codes|कूट|कोड)/i.test(line)) {
         const parts = line.split(dashSplitRegex);
-        if (parts.length >= 2 && leftItemRegex.test(parts[0])) {
+        if (parts.length >= 2 && leftItemRegex.test(parts[0]) && !isOptionCodeLine(line)) {
           let startIndex = i;
           while (startIndex > 0) {
             const prev = linesArr[startIndex - 1].trim();
@@ -339,7 +340,7 @@ export function sanitizeAiOutput(
               continue;
             }
             const p = curr.split(dashSplitRegex);
-            if (p.length >= 2 && leftItemRegex.test(p[0])) {
+            if (p.length >= 2 && leftItemRegex.test(p[0]) && !isOptionCodeLine(curr)) {
               colAItems.push(p[0].trim());
               colBItems.push(p.slice(1).join(" - ").trim());
             } else if (p.length === 1 && p[0] === "") {
@@ -400,7 +401,7 @@ export function sanitizeAiOutput(
   // Also split sub-statements like (1), (2), (3), (4) or (i), (ii), (iii), (iv) if on same line
   s = s.replace(/(?<=\S)[^\S\r\n]{2,}(?=\((?:[1-9]|10|i{1,3}|iv|v|vi)\)\s+)/gi, "\n");
   s = s.replace(
-    /(?<=[।;]|\S[^\S\r\n]{2,})(?=(?:\(([2-9]|10)\)|([2-9]|10))\s*[.,):\-–—]?\s+[^\s\d])/g,
+    /(?<=[।;]|\S[^\S\r\n]{2,})(?=(?:\(([2-9]|10)\)|([2-9]|10))\s*[.,):\-–—]?\s+[^\s\d\-–—])/g,
     "\n",
   );
 

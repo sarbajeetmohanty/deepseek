@@ -6,6 +6,19 @@
 // - Splits inline/horizontal options, unglues sub-statements ("1वैगनर" -> "1 वैगनर")
 // - Normalizes Assertion-Reason headers and Answer: labels end-to-end.
 
+/**
+ * An option whose text is only a code or an ordering, e.g. "A. 2 - 1 - 3 - 4",
+ * "B. a-3, b-1, c-2, d-4" or "C. 1 और 3". The match-the-column detectors split
+ * rows on " - ", so without this check such an option was taken for a table
+ * row: "2 - 1 - 3 - 4" lost its first dash and showed up as Column A/B cells.
+ * Real table rows always carry words, and years (4 digits) are not codes.
+ */
+export function isOptionCodeLine(line: string): boolean {
+  return /^\s*(?:[A-Ha-h][.)]|\([A-Ha-h]\))\s*(?:\(?(?:\d{1,2}|[a-hA-H])\)?|[\s,;:\-–—/&]|and|or|और|तथा)+$/.test(
+    line,
+  );
+}
+
 export function healSolutionTables(text: string): string {
   const solIdx = text.search(/(?:^|\n)\s*(?:Solution|Sol|हल|समाधान)\s*[:.-]/i);
   if (solIdx === -1) return text;
@@ -690,7 +703,7 @@ export function normalizeOptionsInText(text: string): string {
 
   // 5. Split horizontal sub-statements (e.g. "...पहला कथन। 2. दूसरा कथन", never splitting decimal numbers)
   s = s.replace(
-    /(?<=[।;]|(?<!\d)\.(?!\d)|\S[^\S\r\n]{2,})(?=(?:\(([2-9]|10)\)|([2-9]|10))[.,):\-–—]?\s+[^\s\d])/g,
+    /(?<=[।;]|(?<!\d)\.(?!\d)|\S[^\S\r\n]{2,})(?=(?:\(([2-9]|10)\)|([2-9]|10))[.,):\-–—]?\s+[^\s\d\-–—])/g,
     "\n",
   );
 
