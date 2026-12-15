@@ -4,6 +4,12 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { createBatch, deleteBatch } from "@/lib/batches.functions";
 import { getMyQuota } from "@/lib/quotas.functions";
+import {
+  getUserPrompts,
+  saveUserPrompt,
+  deleteUserPrompt,
+  updateUserPrompt,
+} from "@/lib/prompts.functions";
 import { parseQuestions } from "@/lib/parse-questions";
 import { parseSubjective } from "@/lib/batch-options";
 import { Button } from "@/components/ui/button";
@@ -60,6 +66,56 @@ function Dashboard() {
   const [pdfBusy, setPdfBusy] = useState(false);
   const [pdfProgress, setPdfProgress] = useState({ done: 0, total: 0 });
   const [pdfError, setPdfError] = useState<string | null>(null);
+  const [pdfPhase, setPdfPhase] = useState<"read" | "prompt">("read");
+
+  // Saved custom prompts for PDF to MCQ (same store as the /pdf page).
+  type SavedPrompt = { id: string; name: string; text: string };
+  const { data: prompts = [] } = useQuery({
+    queryKey: ["prompts", userId],
+    queryFn: () => getUserPrompts({ data: {} }) as Promise<SavedPrompt[]>,
+    enabled: isPdf,
+    staleTime: 60_000,
+  });
+  const [selectedPromptId, setSelectedPromptId] = useState<string>("default");
+  const [promptEditor, setPromptEditor] = useState<
+    null | { mode: "new" } | { mode: "edit"; id: string }
+  >(null);
+  const [promptName, setPromptName] = useState("");
+  const [promptText, setPromptText] = useState("");
+  const closeEditor = () => {
+    setPromptEditor(null);
+    setPromptName("");
+    setPromptText("");
+  };
+  const savePrompt = useMutation({
+    mutationFn: async () => {
+      const name = promptName.trim();
+      const text = promptText.trim();
+      if (promptEditor?.mode === "edit") {
+        await updateUserPrompt({ data: { id: promptEditor.id, name, text } });
+        return promptEditor.id;
+      }
+      const created = (await saveUserPrompt({ data: { name, text } })) as SavedPrompt;
+      return created.id;
+    },
+    onSuccess: (id) => {
+      qc.invalidateQueries({ queryKey: ["prompts", userId] });
+      setSelectedPromptId(id);
+      toast.success(promptEditor?.mode === "edit" ? "Prompt updated" : "Prompt saved");
+      closeEditor();
+    },
+    onError: (e: unknown) => toast.error(e instanceof Error ? e.message : "Could not save prompt"),
+  });
+  const removePrompt = useMutation({
+    mutationFn: (id: string) => deleteUserPrompt({ data: { id } }),
+    onSuccess: (_, id) => {
+      qc.invalidateQueries({ queryKey: ["prompts", userId] });
+      if (selectedPromptId === id) setSelectedPromptId("default");
+      toast.success("Prompt deleted");
+    },
+    onError: (e: unknown) =>
+      toast.error(e instanceof Error ? e.message : "Could not delete prompt"),
+  });
 
   const { data: batches, error: batchesErr } = useQuery({
     queryKey: ["batches", userId],
@@ -147,8 +203,21 @@ function Dashboard() {
     setPdfError(null);
     setPdfBusy(true);
     try {
-      const { pdfToText } = await import("@/lib/pdf-to-text");
-      const text = await pdfToText(file, (done, total) => setPdfProgress({ done, total }));
+      setPdfPhase("read");
+      const { pdfToTextWithPrompt } = await import("@/lib/pdf-to-text");
+      const activePrompt =
+        selectedPromptId === "default"
+          ? undefined
+          : prompts.find((p) => p.id === selectedPromptId)?.text;
+      const { text, promptFailed } = await pdfToTextWithPrompt(
+        file,
+        activePrompt,
+        (done, total) => setPdfProgress({ done, total }),
+        () => setPdfPhase("prompt"),
+      );
+      if (promptFailed) {
+        toast.warning("The custom prompt could not be applied; the PDF's own questions were used.");
+      }
       const count = parseQuestions(text).length;
       if (count === 0) {
         throw new Error("No questions were found in this PDF.");
@@ -319,6 +388,110 @@ function Dashboard() {
           </div>
           {isPdf ? (
             <div className="space-y-2">
+              <div className="space-y-2 border-t border-border/50 pt-3">
+                <Label className="text-sm font-medium">Custom Prompt (Optional)</Label>
+                <div className="flex flex-wrap gap-2 items-center">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={selectedPromptId === "default" ? "default" : "outline"}
+                    onClick={() => setSelectedPromptId("default")}
+                    disabled={pdfBusy}
+                  >
+                    Default (No extra prompt)
+                  </Button>
+                  {prompts.map((p) => (
+                    <div key={p.id} className="flex items-center rounded-md">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={selectedPromptId === p.id ? "default" : "outline"}
+                        onClick={() => setSelectedPromptId(p.id)}
+                        disabled={pdfBusy}
+                        className="rounded-r-none"
+                      >
+                        {p.name}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="rounded-none border-l-0 px-2"
+                        title="Edit prompt"
+                        disabled={pdfBusy}
+                        onClick={() => {
+                          setPromptEditor({ mode: "edit", id: p.id });
+                          setPromptName(p.name);
+                          setPromptText(p.text);
+                          setSelectedPromptId(p.id);
+                        }}
+                      >
+                        ✎
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="rounded-l-none border-l-0 px-2 text-destructive hover:text-destructive"
+                        title="Delete prompt"
+                        disabled={pdfBusy || removePrompt.isPending}
+                        onClick={() => {
+                          if (window.confirm(`Delete the prompt "${p.name}"?`))
+                            removePrompt.mutate(p.id);
+                        }}
+                      >
+                        ✕
+                      </Button>
+                    </div>
+                  ))}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="border-dashed"
+                    disabled={pdfBusy}
+                    onClick={() => {
+                      setPromptEditor({ mode: "new" });
+                      setPromptName("");
+                      setPromptText("");
+                    }}
+                  >
+                    + New Prompt
+                  </Button>
+                </div>
+                {promptEditor && (
+                  <div className="rounded-md border border-border p-3 space-y-2 bg-secondary/10">
+                    <Input
+                      placeholder="Prompt name (e.g. Current affairs)"
+                      value={promptName}
+                      onChange={(e) => setPromptName(e.target.value)}
+                    />
+                    <Textarea
+                      className="min-h-[120px]"
+                      placeholder="Write or paste your prompt here…"
+                      value={promptText}
+                      onChange={(e) => setPromptText(e.target.value)}
+                    />
+                    <div className="flex gap-2 justify-end">
+                      <Button type="button" size="sm" variant="ghost" onClick={closeEditor}>
+                        Cancel
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={savePrompt.isPending || !promptName.trim() || !promptText.trim()}
+                        onClick={() => savePrompt.mutate()}
+                      >
+                        {savePrompt.isPending
+                          ? "Saving…"
+                          : promptEditor.mode === "edit"
+                            ? "Update Prompt"
+                            : "Save Prompt"}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
               <div className="relative border-2 border-dashed border-border/60 hover:border-primary/50 rounded-xl p-10 flex flex-col items-center justify-center text-center bg-secondary/5 hover:bg-secondary/10 transition-all">
                 <input
                   type="file"
@@ -347,7 +520,9 @@ function Dashboard() {
                   <span className="tabular-nums">
                     {create.isPending
                       ? "Starting…"
-                      : `Reading page ${pdfProgress.done} / ${pdfProgress.total}`}
+                      : pdfPhase === "prompt"
+                        ? "Applying your prompt…"
+                        : `Reading page ${pdfProgress.done} / ${pdfProgress.total}`}
                   </span>
                 </div>
               )}

@@ -201,7 +201,9 @@ export function normalizeTranslated(text: string, idx: number): string {
   s = s.replace(/(?:^|\n)\s*(?:Step|Chran|Pad|चरण|पद)\s*(\d+)\s*[:.\-)]\s*/gi, "\n$1 ");
   // Break inline numbered steps onto their own line ("... .  2. ..." -> newline, never splitting decimals)
   // A number followed by " - " is an ordering code ("A. 2 - 1 - 3 - 4"), never a step.
-  s = s.replace(/((?<!\d)\.\s+)(?=\d{1,2}\s+[^\s\d\-–—])/g, ".\n");
+  // The dot of an option label ("C. 1 और 2 दोनों") is never a sentence end: that
+  // split emptied option C and pushed its text down under a second "D.".
+  s = s.replace(/((?<!\d)(?<!^[ \t]*[A-Ha-h])\.\s+)(?=\d{1,2}\s+[^\s\d\-–—])/gm, ".\n");
   // Clean dots after step numbers in Solution
   const solMatch = s.match(/(Solution:[\s\S]*)/i);
   if (solMatch) {

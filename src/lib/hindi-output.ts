@@ -346,7 +346,14 @@ export function rebuildQuestion(
       used.add(best);
       // Keep "कथन 1." only where the model itself wrote "Statement 1".
       const label = /^\s*Statement\s*\(?\d/i.test(ln.content) ? (cells[best].label ?? "") : "";
-      ln.content = label + bestHi;
+      // The source may number its statements "1 text" (no dot), which survives into
+      // the cell; the model's own "1 " prefix would then print "1 1 text".
+      let hiText = bestHi;
+      const own = ln.prefix.trim().match(/^\(?(\d{1,2}|[a-h])\)?[.)]?$/i);
+      if (own) {
+        hiText = hiText.replace(new RegExp(`^\\(?${own[1]}\\)?\\s*[.)]?\\s+`, "i"), "");
+      }
+      ln.content = label + hiText;
       ln.keep = true;
     } else {
       unmatched.push(li);
