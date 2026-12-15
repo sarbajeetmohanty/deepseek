@@ -253,9 +253,15 @@ export function sanitizeAiOutput(
   s = s.replace(/(?:^|\n)\s*(\((?:[1-9]|10|i{1,3}|iv|v)\)|[1-9]|10)[.)]?\s*\n\s*(?=\S)/g, "\n$1 ");
 
   // Break inline numbered statements inside question body before options (protect decimal numbers!)
-  s = s.replace(/([:：])\s*(?=(?:[1-9]|10|\((?:[1-9]|10|i{1,3}|iv|v)\))[.)]?\s+)/g, "$1\n");
+  // A ratio "1:2" is not a list, and an option label's dot ("A. 2") is not a
+  // sentence end: "A. 1:2" became "A. 1:" + "2", and "A. 2 / B. 4" -> "A. 2 B." + "4".
+  // The statement must continue on the same line.
   s = s.replace(
-    /([।\?!;]|(?<!\d)\.(?!\d))\s*(?=(?:[2-9]|10|\((?:[2-9]|10|i{1,3}|iv|v)\))[.)]?\s+[^\s\d\-–—])/g,
+    /((?<!\d)[:：])\s*(?=(?:[1-9]|10|\((?:[1-9]|10|i{1,3}|iv|v)\))[.)]?[^\S\n]+\S)/g,
+    "$1\n",
+  );
+  s = s.replace(
+    /([।\?!;]|(?<!\d)(?<!^[ \t]*[A-Ha-h])\.(?!\d))\s*(?=(?:[2-9]|10|\((?:[2-9]|10|i{1,3}|iv|v)\))[.)]?[^\S\n]+[^\s\d\-–—])/gm,
     "$1\n",
   );
   s = s.replace(
@@ -274,8 +280,10 @@ export function sanitizeAiOutput(
   );
 
   // Fix dash/hyphen/colon separated match-the-column items on the same line (e.g. "a Item - 1 Item")
+  // A hyphen glued to a word is part of a name ("राष्ट्रीय जलमार्ग-1 गंगा..."), not
+  // a row separator: those options were turned into a fake Column A/B table.
   const dashSplitRegex =
-    /\s*(?:[-–—:;]|\t+)\s*(?=\(?(?:[1-9]|10|[a-hA-H]|i{1,3}|iv|v)\)?[.)]?\s+)/i;
+    /(?:\s+-|\s*[–—:;]|\t+)\s*(?=\(?(?:[1-9]|10|[a-hA-H]|i{1,3}|iv|v)\)?[.)]?\s+)/i;
   const leftItemRegex =
     /^\s*(?:[a-hA-H][.)]?|\([a-hA-H]\)|[ivxIVX]{1,4}[.)]?|\([ivxIVX]{1,4}\)|(?:[1-9]|10)[.)]?|\((?:[1-9]|10)\))\s+/i;
   const isQuestionPromptRegex =
@@ -500,7 +508,10 @@ export function recodeSwappedMatchCodes(s: string): string {
     colB.pop();
   if (colA.length < 2 || colB.length < 2) return s;
   if (!colA.every((l) => /^\s*[a-h]\.\s+\S/.test(l))) return s;
-  if (!colB.every((l) => /^\s*\d{1,2}\s+\S/.test(l))) return s;
+  // Column B may still carry the source's letters ("a. वारेन हेस्टिंग्स") when the
+  // source listed सूची-I as 1-4 and सूची-II as a-d: number it 1-4 like the house layout.
+  const bLettered = colB.every((l) => /^\s*[a-h]\.\s+\S/.test(l));
+  if (!bLettered && !colB.every((l) => /^\s*\d{1,2}\s+\S/.test(l))) return s;
 
   const PAIR = /(\d{1,2})\s*[-–—:]\s*\(?([a-h])\)?/gi;
   const CODE_LINE = /^(?:\s*\d{1,2}\s*[-–—:]\s*\(?[a-h]\)?\s*[,;]?)+\s*$/i;
@@ -525,6 +536,12 @@ export function recodeSwappedMatchCodes(s: string): string {
   optIdx.forEach((i, k) => {
     head[i] = recoded[k];
   });
+  if (bLettered) {
+    let n = 0;
+    for (let i = bAt + 1; i < firstOpt; i++)
+      if (/^\s*[a-h]\.\s+\S/.test(head[i]))
+        head[i] = `${++n} ${head[i].replace(/^\s*[a-h]\.\s+/, "")}`;
+  }
   return head.join("\n") + s.slice(ansAt);
 }
 

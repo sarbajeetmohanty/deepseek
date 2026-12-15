@@ -32,6 +32,8 @@ type Cell = {
   kind: "title" | "option" | "text";
   letter?: string;
   label?: string;
+  /** One half of a "1 left - (a) right" match row; never joined with neighbours. */
+  half?: boolean;
 };
 
 const ANSWER_LINE = /^\s*(?:Answer|Ans|उत्तर)\s*[:.\-]/i;
@@ -144,6 +146,12 @@ function buildCells(rawHi: string, rawEn: string): Cell[] | null {
       cells.push({ hi: h, en: e, tokens: tokens(e), kind: "option", letter });
       continue;
     }
+    // A match row "1 कैगा - (a) गुजरात": the model often rebuilds it as Column A
+    // "a. Kaiga" and Column B "1 Gujarat". Matching those against the whole row
+    // printed the full row (or a broken piece of it) in each column. The row's two
+    // halves are offered as extra candidates; the whole row stays for models that
+    // keep the row layout. Halves never join with neighbours (see rebuildQuestion).
+    const halves = matchRowHalves(hi, en);
     for (const c of lineCells(hi, en)) {
       // "कथन 1. ..." -> label kept aside; the model numbers statements itself.
       const lab = stripItemLabel(c.hi).match(STATEMENT_LABEL_HI);
@@ -158,8 +166,24 @@ function buildCells(rawHi: string, rawEn: string): Cell[] | null {
         label: lab ? lab[0] : undefined,
       });
     }
+    for (const c of halves) cells.push({ ...c, tokens: tokens(c.en), kind: "text", half: true });
   }
   return cells;
+}
+
+const ROW_START = /^\s*\(?\d{1,2}\)?[.)]?\s+/;
+
+function matchRowHalves(hi: string, en: string): { hi: string; en: string }[] {
+  if (PIPE.test(hi) || !ROW_START.test(hi)) return [];
+  const mh = hi.match(/^(.+?)\s*[-–—:]+\s*\(([a-h])\)\s*(\S.*)$/);
+  if (!mh) return [];
+  const re = new RegExp(`^(.+?)\\s*[-–—:]*\\s*\\(\\s*${mh[2]}\\s*\\)\\s*(\\S.*)$`, "i");
+  const me = en.match(re);
+  if (!me) return [];
+  const left = { hi: mh[1].replace(ROW_START, "").trim(), en: me[1].replace(ROW_START, "").trim() };
+  const right = { hi: mh[3].trim(), en: me[2].trim() };
+  if (!left.hi || !right.hi || !left.en || !right.en) return [];
+  return [left, right];
 }
 
 const STATEMENT_LABEL_HI = /^\s*(?:कथन|अभिकथन|Statement)\s*[-–]?\s*\(?\d{1,2}\)?\s*[.:\-)]?\s*/i;
@@ -214,7 +238,8 @@ function parseHead(head: string): HeadLine[] {
       });
       continue;
     }
-    m = t.match(/^(?:[a-h][.)]|\d{1,2}\s*[.)]?)\s+/);
+    // "(a) text" statements keep their "(a)" label.
+    m = t.match(/^(?:\(?[a-h][.)]|\(\d{1,2}\)|\d{1,2}\s*[.)]?)\s+/);
     if (m) {
       out.push({ prefix: m[0], content: t.slice(m[0].length), kind: "text" });
       continue;
@@ -324,10 +349,14 @@ export function rebuildQuestion(
       if (ln.kind !== "option" && c.kind === "option") s -= 0.2;
       consider(s, c.hi, ci);
       // A model line may join a statement the source split across 2-3 lines.
-      if (c.kind !== "option") {
+      if (c.kind !== "option" && !c.half) {
         let enJoin = c.en;
         let hiJoin = c.hi;
-        for (let k = 1; k <= 2 && ci + k < cells.length && cells[ci + k].kind === "text"; k++) {
+        for (
+          let k = 1;
+          k <= 2 && ci + k < cells.length && cells[ci + k].kind === "text" && !cells[ci + k].half;
+          k++
+        ) {
           enJoin += " " + cells[ci + k].en;
           hiJoin += " " + cells[ci + k].hi;
           consider(

@@ -13,7 +13,7 @@
 // ~$0.055 per 100 questions becomes ~$0.021.
 import { getDeepseekApiKey } from "./settings.functions";
 import { gtranslate, normalizeTranslated } from "./translate.functions";
-import { protectOptionsForTranslation } from "./normalize-options";
+import { keepSourceMatchRows, protectOptionsForTranslation } from "./normalize-options";
 import { latexToText } from "./latex-to-text";
 import { assembleHindiOutput, restoreMissingFifthOption } from "./hindi-output";
 import { limitOptions } from "./batch-options";
@@ -278,6 +278,20 @@ export async function solveWithDeepSeek({
   if (hindi) {
     try {
       forModel = await gtranslate(cleaned, "hi", "en");
+      // Google capitalises a Column B list "a. ... d." into "A. ... D.", so the model
+      // saw two sets of options. Keep the source's lowercase labels (line by line).
+      const hiL = cleaned.split("\n");
+      const enL = forModel.split("\n");
+      if (hiL.length === enL.length) {
+        forModel = enL
+          .map((en, i) => {
+            const h = hiL[i].match(/^\s*\(?([a-h])[.)]/);
+            return h && new RegExp(`^(\\s*\\(?)${h[1].toUpperCase()}([.)])`).test(en)
+              ? en.replace(/^(\s*\(?)([A-H])/, (_m, p: string, l: string) => p + l.toLowerCase())
+              : en;
+          })
+          .join("\n");
+      }
     } catch {
       forModel = cleaned;
     }
@@ -393,7 +407,10 @@ export async function solveWithDeepSeek({
 
   // The chosen option count decides: 4 -> an extra E. is removed (unless it is the answer).
   return {
-    text: limitOptions(sanitizeAiOutput(latexToText(out), idx, subjectType), optionCount),
+    text: limitOptions(
+      keepSourceMatchRows(sanitizeAiOutput(latexToText(out), idx, subjectType), cleaned, idx),
+      optionCount,
+    ),
     apiCalls,
   };
 }

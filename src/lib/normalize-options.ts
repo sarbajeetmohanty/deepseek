@@ -300,12 +300,54 @@ export function splitHorizontalOptions(text: string): string {
     // Splitting there turned the row's right half into a fake "B." option. Only the
     // lowercase labels are shielded; a capital "D. 1" glued after a number still splits.
     // (During translation the row number travels as a "__STMT_2__" placeholder.)
-    if (/^\s*(?:\(?\d{1,2}\)?[.)]?|_*STMT_\d{1,2}_*)\s+\S/.test(line)) {
+    // The same holds inside an option: "C. (a) और (b) दोनों" names statements, it
+    // is not a new option B.
+    if (/^\s*(?:\(?\d{1,2}\)?[.)]?|_*STMT_\d{1,2}_*|[A-H][.)]|_*OPT_[A-H]_*)\s+\S/.test(line)) {
       processedLine = processedLine.replace(/\([b-h]\)|(?<![A-Za-z])[b-h]\)/g, (m) => {
         const key = `__ROW_LABEL_${initCounter++}__`;
         initialMap.set(key, m);
         return key;
       });
+    }
+
+    // "(C)" / "(b)" is an inline option label only on a line that also has the
+    // first label "(A)" / "(a)" / "A." before it. "सेल्सियस (C) एवं फारेनहाइट (F)"
+    // was split into a fake option C.
+    if (
+      !/(?:^|\s)(?:\([Aaक]\)|[Aaक][.)]|_*OPT_A_*)/.test(processedLine) &&
+      !/^\s*(?:\([A-Ea-eक-ङ]\)|[A-Ea-eक-ङ][.)]|_*OPT_[A-E]_*)/.test(processedLine)
+    ) {
+      processedLine = processedLine.replace(/\([B-Db-d]\)/g, (m) => {
+        const key = `__LONE_LABEL_${initCounter++}__`;
+        initialMap.set(key, m);
+        return key;
+      });
+    }
+
+    // A letter + ")" inside an open bracket is maths, not an option: "sin(A - B) = ½"
+    // was split at "B)" into a fake "B." option.
+    if (/[A-Ha-h]\)/.test(processedLine)) {
+      let depth = 0;
+      let rebuilt = "";
+      for (let i = 0; i < processedLine.length; i++) {
+        const ch = processedLine[i];
+        if (
+          depth > 0 &&
+          ch === ")" &&
+          /[A-Ha-h]/.test(processedLine[i - 1] ?? "") &&
+          processedLine[i - 2] !== "("
+        ) {
+          const key = `__MATH_PAREN_${initCounter++}__`;
+          initialMap.set(key, processedLine[i - 1] + ")");
+          rebuilt = rebuilt.slice(0, -1) + key;
+          depth--;
+          continue;
+        }
+        if (ch === "(") depth++;
+        else if (ch === ")" && depth > 0) depth--;
+        rebuilt += ch;
+      }
+      processedLine = rebuilt;
     }
 
     // 1. Protect Hindi initials everywhere: "बी.बी.", "आर.डी.", "वी.एस.", "बी. लाल", "डी. बनर्जी", "ए. कनिंघम", "एस.आर. राव"
@@ -318,6 +360,13 @@ export function splitHorizontalOptions(text: string): string {
         return key;
       },
     );
+
+    // Initials before a name anywhere in the line: "के. सी. व्हीयर (K. C. Wheare)".
+    processedLine = processedLine.replace(/(?<![A-Za-z])(?:[A-Z]\.\s*){2,}(?=[A-Z][a-z])/g, (m) => {
+      const key = `__ENG_INIT_${initCounter++}__`;
+      initialMap.set(key, m);
+      return key;
+    });
 
     // 2. Protect English multi-initials inside names (e.g. "B. B. Lal", "R. D. Banerjee", "V. S. Sukthankar")
     // Match initials followed by a name without eating the option prefix at line start
@@ -797,6 +846,20 @@ export function normalizeOptionsInText(text: string): string {
       continue;
     }
 
+    // A lowercase "(a) ..." / "a) ..." line followed later by real capital options
+    // ("A. केवल (a)") is a statement, not option A: it was printed as a duplicate "A.".
+    if (/^\s*(?:\([a-e]\)|[a-e][.)])\s/.test(line)) {
+      let capsAfter = false;
+      for (let j = i + 1; j < lines.length; j++) {
+        if (/^\s*(?:Answer|Ans|उत्तर|Solution)\s*[:.-]/i.test(lines[j])) break;
+        if (/^\s*A[.)]\s+\S/.test(lines[j])) {
+          capsAfter = true;
+          break;
+        }
+      }
+      if (capsAfter) continue;
+    }
+
     // Check if line is an option (A-D or Hindi letters)
     const isOptA =
       /^\s*(?:__OPT_A__|[Aa][.)\s]|(?:\([Aa]\))|(?:[कअउ][.)\s]|ए\.\s+|एक[।.]|(?:\([कअउ]\))|[कअउ]\)))\s*/i.test(
@@ -988,12 +1051,90 @@ export function normalizeAnswerInText(text: string): string {
   return s;
 }
 
+/**
+ * Client rule: a match question becomes a "Column A / Column B" table only when the
+ * source itself says "सूची-I / सूची-II" (or List / Column). A source written as rows
+ * ("1 कैगा — (a) गुजरात") with its own "1-(c), 2-(a)" codes is printed exactly as
+ * given: the source's question, rows and options, then the model's answer and
+ * solution. Runs only when the source's options are a clean A-D set of codes, so
+ * the model's answer letter still points at the same option.
+ */
+export function keepSourceMatchRows(out: string, raw: string, idx: number): string {
+  const ROW = /^\s*(\d{1,2})[.)]?\s+(\S.*?)\s*[-–—:]+\s*\(\s*([a-h])\s*\)\s*(\S.*)$/;
+  const HEADER = /सूची|List[\s-]*(?:I|1|A)\b|Column|स्तंभ|कॉलम/i;
+  const rawLines = raw.replace(/\r\n?/g, "\n").split("\n");
+  const ansAt = rawLines.findIndex((l) => /^\s*(?:Answer|Ans|उत्तर)\s*[:.\-]/i.test(l));
+  const head = (ansAt >= 0 ? rawLines.slice(0, ansAt) : rawLines)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (head.length < 4) return out;
+  const rows = head.slice(1).filter((l) => ROW.test(l));
+  if (rows.length < 2) return out;
+  const opts = head.filter((l) => /^[A-E][.)]\s/.test(l));
+  const letters = opts.map((l) => l[0]);
+  if (opts.length < 2 || new Set(letters).size !== letters.length) return out;
+  if (!opts.every((l) => isOptionCodeLine(l))) return out;
+  const outAns = out.search(/^Answer\s*:/m);
+  if (outAns < 0) return out;
+  // The model's answer must name one of the source's options.
+  const ansLetter = out.slice(outAns).match(/^Answer\s*:\s*([A-E])/m)?.[1];
+  if (!ansLetter || !letters.includes(ansLetter)) return out;
+  const title = `${idx}. ${head[0].replace(/^(?:[Qq]\.?\s*|प्रश्न\s*)?\d{1,4}\s*[.:)\-]?\s*/, "").trim()}`;
+  const tail = out.slice(outAns);
+  const normOpt = (l: string) => l.replace(/^([A-E])\)\s*/, "$1. ");
+
+  // No "सूची" in the source: print it exactly as given.
+  if (!head.some((l) => HEADER.test(l))) {
+    return [title, ...head.slice(1).map(normOpt)].join("\n") + "\n" + tail;
+  }
+
+  // "सूची-I — सूची-II" source written as rows: build the Column A / Column B table
+  // from the client's own rows, and re-code "1-(c)" -> "a-3" to fit the labels.
+  const parsed = rows.map((l) => l.match(ROW)!);
+  if (!parsed.every((m, i) => Number(m[1]) === i + 1 && m[3] === String.fromCharCode(97 + i)))
+    return out;
+  const n = parsed.length;
+  const recode = (l: string): string | null => {
+    const label = l.match(/^[A-E][.)]\s*/)![0];
+    const pairs: string[] = [];
+    for (const m of l.slice(label.length).matchAll(/(\d{1,2})\s*[-–—:]\s*\(?([a-h])\)?/gi)) {
+      const a = Number(m[1]);
+      const b = m[2].toLowerCase().charCodeAt(0) - 96;
+      if (a < 1 || a > n || b < 1 || b > n) return null;
+      pairs.push(`${String.fromCharCode(96 + a)}-${b}`);
+    }
+    return pairs.length ? `${label[0]}. ${pairs.join(", ")}` : null;
+  };
+  const newOpts = opts.map(recode);
+  if (newOpts.some((o) => o === null)) return out;
+  const other = head
+    .slice(1)
+    .filter((l) => !ROW.test(l) && !HEADER.test(l) && !/^[A-E][.)]\s/.test(l));
+  return (
+    [
+      title,
+      "Column A:",
+      ...parsed.map((m, i) => `${String.fromCharCode(97 + i)}. ${m[2].trim()}`),
+      "Column B:",
+      ...parsed.map((m, i) => `${i + 1} ${m[4].trim()}`),
+      ...other,
+      ...(newOpts as string[]),
+    ].join("\n") +
+    "\n" +
+    tail
+  );
+}
+
 export function protectOptionsForTranslation(text: string): string {
+  // "A.2" (no space) must be shielded too: unshielded, Google wrote "ए.2". A
+  // lowercase Column B item "a. ..." is shielded so Google cannot capitalise it
+  // into a second option A.
   let s = text
-    .replace(/(?:^|\n)\s*A\.\s+/g, "\n__OPT_A__ ")
-    .replace(/(?:^|\n)\s*B\.\s+/g, "\n__OPT_B__ ")
-    .replace(/(?:^|\n)\s*C\.\s+/g, "\n__OPT_C__ ")
-    .replace(/(?:^|\n)\s*D\.\s+/g, "\n__OPT_D__ ")
+    .replace(/(?:^|\n)\s*A\.(?!\s*[A-Za-z]\.)\s*(?=\S)/g, "\n__OPT_A__ ")
+    .replace(/(?:^|\n)\s*B\.(?!\s*[A-Za-z]\.)\s*(?=\S)/g, "\n__OPT_B__ ")
+    .replace(/(?:^|\n)\s*C\.(?!\s*[A-Za-z]\.)\s*(?=\S)/g, "\n__OPT_C__ ")
+    .replace(/(?:^|\n)\s*D\.(?!\s*[A-Za-z]\.)\s*(?=\S)/g, "\n__OPT_D__ ")
+    .replace(/(?:^|\n)\s*([a-h])\.\s+(?=\S)/g, "\n__LC_$1__ ")
     .replace(/(?:^|\n)\s*Answer:\s*/gi, "\n__ANS__ ");
 
   // Protect sub-statements before options so Google Translate never pushes statement numbers into the middle/end of sentences

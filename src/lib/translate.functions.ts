@@ -129,6 +129,31 @@ async function gtranslateChunk(text: string, source: string, target: string): Pr
 // sometimes reorders/renames "Answer:", "Solution:", "Column A:" — restore them.
 export function normalizeTranslated(text: string, idx: number): string {
   let s = text.replace(/\r\n?/g, "\n");
+  // Lowercase item labels shielded for translation: "__LC_a__" -> "a."
+  s = s.replace(/_+\s*LC\s*_*\s*([a-hA-H])\s*_+\s*/g, (_m, l: string) => `${l.toLowerCase()}. `);
+  // Google turns match-row labels "(a)" "(b)" into "(ए)" "(बी)". "(सी)" then became a
+  // fake "C." option. Put the Latin labels back (question and options only).
+  {
+    const DEV: Record<string, string> = { ए: "a", बी: "b", सी: "c", डी: "d", ई: "e", एफ: "f" };
+    const solAt = s.search(/^\s*(?:Solution|हल|समाधान)\s*[:：]/m);
+    const head = solAt >= 0 ? s.slice(0, solAt) : s;
+    const isAR = /\(\s*आर\s*\)|कारण|Reason/.test(head);
+    const fixed = head
+      // Assertion-Reason ("कथन (ए)", "दावा (ए)", "कारण (आर)") uses capital A / R.
+      // Everywhere else - match rows "कैगा - (ए)", statements "(ए) केरल...",
+      // "केवल (ए) और (बी)" - it is a lowercase a / b label.
+      .replace(
+        /((?:अभिकथन|कथन|दावा|दावे|कारण|Assertion|Reason)\s*)?\(\s*(एफ|बी|सी|डी|ए|ई|आर)\s*\)/g,
+        (_m, ar: string | undefined, l: string) =>
+          l === "आर"
+            ? `${ar ?? ""}(R)`
+            : `${ar ?? ""}(${ar || (isAR && l === "ए") ? DEV[l].toUpperCase() : DEV[l]})`,
+      )
+      // option codes "ए-1, बी-2" -> "a-1, b-2", and "1-डी, 2-सी" -> "1-d, 2-c"
+      .replace(/(?<![ऀ-ॿ])(एफ|बी|सी|डी|ए|ई)(?=\s*[-–—]\s*\d)/g, (_m, l: string) => DEV[l])
+      .replace(/(?<=\d\s*[-–—]\s*)(एफ|बी|सी|डी|ए|ई)(?![ऀ-ॿ])/g, (_m, l: string) => DEV[l]);
+    s = fixed + (solAt >= 0 ? s.slice(solAt) : "");
+  }
   s = s.replace(
     /^\s*(?:(?:[Qq]\.?(?:uestion|ue|ues)?|Problem|Prob|MCQ|Item|Task|Case)(?:[ \t]*(?:No|Num|Number|#)\.?)?|प्रश्न(?:[ \t]*(?:संख्या|सं\.?|क्र\.?|क्रमांक))?|प्र\.?[ \t]*(?:संख्या|सं\.?|क्र\.?|क्रमांक)?|सवाल(?:[ \t]*(?:संख्या|सं\.?|क्र\.?|क्रमांक))?|क्र\.?[ \t]*(?:सं\.?|संख्या)?|[?¿\uFFFD]+)?[ \t]*[:.-]?[ \t]*\d{1,4}\s*[:.\-)\s]\s*/i,
     `${idx}. `,
@@ -138,12 +163,16 @@ export function normalizeTranslated(text: string, idx: number): string {
   s = s.replace(/(?:^|\n)\s*(\((?:[1-9]|10|i{1,3}|iv|v)\)|[1-9]|10)[.)]?\s*\n\s*(?=\S)/g, "\n$1 ");
 
   // Break inline numbered statements inside question body before options (protect decimal numbers!)
+  // A ratio "1:2" is not a list ("A. 1:2" became "A. 1:" + "2"), and the statement
+  // must continue on the same line.
   s = s.replace(
-    /([:：])\s*(?=(?:[1-9]|10|\((?:[1-9]|10|i{1,3}|iv|v)\))\s*[.,):\-–—]?\s+)/g,
+    /((?<!\d)[:：])\s*(?=(?:[1-9]|10|\((?:[1-9]|10|i{1,3}|iv|v)\))\s*[.,):\-–—]?[^\S\n]+\S)/g,
     "$1\n",
   );
+  // The dot of an option label ("A. 2") is never a sentence end: "A. 2 / B. 4"
+  // became "A. 2 B." + "4".
   s = s.replace(
-    /([।\?!;]|(?<!\d)\.(?!\d))\s*(?=(?:[2-9]|10|\((?:[2-9]|10|i{1,3}|iv|v)\))\s*[.,):\-–—]?\s+[^\s\d\-–—])/g,
+    /([।\?!;]|(?<!\d)(?<!^[ \t]*[A-Ha-h])\.(?!\d))\s*(?=(?:[2-9]|10|\((?:[2-9]|10|i{1,3}|iv|v)\))\s*[.,):\-–—]?[^\S\n]+[^\s\d\-–—])/gm,
     "$1\n",
   );
   s = s.replace(
