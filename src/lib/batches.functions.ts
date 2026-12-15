@@ -2,8 +2,13 @@ import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { parseQuestions } from "./parse-questions";
 import { assertWithinQuota } from "./quotas.functions";
+import { packRaw, parseSubjective, type OptionCount } from "./batch-options";
 
 type SubjectType = "gk_english" | "math";
+// "subjective" = reading-passage sets. It is solved exactly like General and is
+// stored as "gk_english" (the database allows only those two values); the
+// passage itself travels with the questions (see batch-options.ts).
+type SubjectChoice = SubjectType | "subjective";
 type SolutionLength = "normal" | "long";
 
 export const createBatch = createServerFn({ method: "POST" })
@@ -12,20 +17,25 @@ export const createBatch = createServerFn({ method: "POST" })
     (data: {
       title: string;
       rawText: string;
-      subjectType?: SubjectType;
+      subjectType?: SubjectChoice;
       solutionLength?: SolutionLength;
+      optionCount?: OptionCount;
     }) => {
       if (!data?.rawText || typeof data.rawText !== "string") throw new Error("rawText required");
       if (data.rawText.trim().length === 0)
         throw new Error("Paste at least one question before starting a batch.");
       if (data.rawText.length > 2_000_000) throw new Error("Input too large");
+      const subjective = data.subjectType === "subjective";
       const subjectType: SubjectType = data.subjectType === "math" ? "math" : "gk_english";
       const solutionLength: SolutionLength = data.solutionLength === "long" ? "long" : "normal";
+      const optionCount: OptionCount = data.optionCount === 5 ? 5 : 4;
       return {
         title: (data.title || "Untitled batch").slice(0, 200),
         rawText: data.rawText,
         subjectType,
+        subjective,
         solutionLength,
+        optionCount,
       };
     },
   )
@@ -37,9 +47,9 @@ export const createBatch = createServerFn({ method: "POST" })
       );
     }
     const { supabase, userId } = context;
-    let parsed: ReturnType<typeof parseQuestions>;
+    let parsed: { idx: number; text: string; passage?: string | null }[];
     try {
-      parsed = parseQuestions(data.rawText);
+      parsed = data.subjective ? parseSubjective(data.rawText) : parseQuestions(data.rawText);
     } catch (e) {
       throw new Error(`Could not parse questions: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -73,7 +83,7 @@ export const createBatch = createServerFn({ method: "POST" })
     const rows = parsed.map((q) => ({
       batch_id: batch.id,
       idx: q.idx,
-      raw_text: q.text,
+      raw_text: packRaw(q.text, { optionCount: data.optionCount, passage: q.passage }),
       status: "pending" as const,
     }));
     // Chunk inserts to avoid payload limits; roll back the batch on failure so

@@ -1,4 +1,5 @@
 // Server-only batch processor for solving MCQs concurrently across the Gemini multi-key pool
+import { unpackRaw, withPassage, type OptionCount } from "./batch-options";
 
 // Active batches lock to prevent multiple workers from running simultaneously on the same batch in this process
 const activeBatches = new Set<string>();
@@ -154,6 +155,7 @@ async function solveBatchQuestion(opts: {
   idx: number;
   subjectType: "math" | "gk_english";
   solutionLength: "normal" | "long";
+  optionCount: OptionCount;
 }): Promise<{ text: string; apiCalls: number }> {
   const { solveWithDeepSeek } = await import("./deepseek.server");
   return await solveWithDeepSeek(opts);
@@ -420,11 +422,14 @@ export async function processBatchInternal(batchId: string): Promise<void> {
 
             for (let retry = 0; retry < MAX_QUESTION_RETRIES; retry++) {
               try {
+                // The passage stays out of the request: same tokens, same cost.
+                const unpacked = unpackRaw(q.raw_text);
                 const res = await solveBatchQuestion({
-                  raw: q.raw_text,
+                  raw: unpacked.text,
                   idx: q.idx,
                   subjectType,
                   solutionLength,
+                  optionCount: unpacked.optionCount,
                 });
                 spent += res.apiCalls;
                 if (res.text && res.text.trim().length > 0) {
@@ -480,6 +485,8 @@ export async function processBatchInternal(batchId: string): Promise<void> {
 
         // Re-run the idx replacement so the question number matches this specific row.
         output = output.replace(/^\s*(?:Q\.?\s*)?\d{1,4}[.:)\-–—]?\s+/i, `${q.idx}. `);
+        // Subjective sets: the reading passage is shown above its first question.
+        output = withPassage(output, unpackRaw(q.raw_text).passage);
         updateRow(q, { status: "done", formatted_output: output, error: null });
         doneInThisRun++;
         if (failedIdx.delete(q.id)) failedInThisRun = Math.max(0, failedInThisRun - 1);

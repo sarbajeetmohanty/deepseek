@@ -204,6 +204,8 @@ export interface QuestionSolverOptions {
   signal?: AbortSignal;
   subjectType?: "gk_english" | "math";
   solutionLength?: "normal" | "long";
+  /** Options to output: 4 (default, the prompt's own format) or 5. */
+  optionCount?: 4 | 5;
   /**
    * Longest this question may wait for a free (key x model) bucket.
    *

@@ -16,6 +16,7 @@ import {
   splitHorizontalOptions,
   isOptionCodeLine,
 } from "@/lib/normalize-options";
+import { splitPassage, toPlainText } from "@/lib/batch-options";
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/_authenticated/batch/$id")({
@@ -247,7 +248,8 @@ function BatchView() {
   const failedQs = (questions ?? []).filter((q) => q.status === "failed");
   const combinedText = doneQs
     .map((q) => q.formatted_output)
-    .filter(Boolean)
+    .filter((t): t is string => Boolean(t))
+    .map(toPlainText)
     .join("\n\n");
   const providerBlocked = failedQs.some((q) => isProviderBlockedError(q.error));
   const translatedByIdx = translatedQ.data?.byIdx;
@@ -501,7 +503,10 @@ const FormattedOutput = memo(function FormattedOutput({
 }) {
   const isMath = subjectType === "math";
 
-  let cleanText = healCorruptedMatchTitle(text);
+  // Subjective sets: the reading passage is shown as written, above the question,
+  // and kept out of the question formatter below.
+  const { passage, body } = splitPassage(text);
+  let cleanText = healCorruptedMatchTitle(body);
 
   // Reunite orphaned numbers that are on a line by themselves: "1\nText..." -> "1 Text..."
   cleanText = cleanText.replace(
@@ -1162,5 +1167,14 @@ const FormattedOutput = memo(function FormattedOutput({
     );
   }
 
-  return <div className="font-sans">{blocks}</div>;
+  return (
+    <div className="font-sans">
+      {passage && (
+        <div className="mb-4 rounded-md border bg-muted/40 p-3 text-[15px] leading-7 whitespace-pre-wrap">
+          {passage}
+        </div>
+      )}
+      {blocks}
+    </div>
+  );
 });

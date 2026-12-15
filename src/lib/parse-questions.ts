@@ -24,6 +24,10 @@ export function stripChatPrefix(line: string): string {
   return rest;
 }
 
+// Column-header detection below also accepts a garbled "सूची" ("????"). That
+// alternative needs 2+ marks on one line: a single "?" (a question ending in
+// "?" followed by "A.") used to count as "Column A", and every later question
+// of a paste without ANSWER lines was merged into the first one.
 export function parseQuestions(raw: string): { idx: number; text: string }[] {
   if (typeof raw !== "string") return [];
   const normalized = raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
@@ -85,7 +89,7 @@ export function parseQuestions(raw: string): { idx: number; text: string }[] {
             }
           } else {
             const hasColA =
-              /(?:Column|कॉलम|स्तंभ|List|सूची|[?¿\uFFFD]+)[\s\-]*\(?(?:A|I{1,3}|1)\)?/i.test(
+              /(?:(?:Column|कॉलम|स्तंभ|List|सूची)[\s\-]*|[?¿\uFFFD]{2,}[ \t\-]*)\(?(?:A|I{1,3}|1)\)?/i.test(
                 current.text,
               );
             const hasOptions = hasColA
@@ -116,12 +120,13 @@ export function parseQuestions(raw: string): { idx: number; text: string }[] {
 
         // Check if current question already has options or an answer
         const hasColA =
-          /(?:Column|कॉलम|स्तंभ|List|सूची|[?¿\uFFFD]+)[\s\-]*\(?(?:A|I{1,3}|1)\)?/i.test(
+          /(?:(?:Column|कॉलम|स्तंभ|List|सूची)[\s\-]*|[?¿\uFFFD]{2,}[ \t\-]*)\(?(?:A|I{1,3}|1)\)?/i.test(
             current.text,
           );
-        const hasColB = /(?:Column|कॉलम|स्तंभ|List|सूची|[?¿\uFFFD]+)[\s\-]*\(?(?:B|II|2)\)?/i.test(
-          current.text,
-        );
+        const hasColB =
+          /(?:(?:Column|कॉलम|स्तंभ|List|सूची)[\s\-]*|[?¿\uFFFD]{2,}[ \t\-]*)\(?(?:B|II|2)\)?/i.test(
+            current.text,
+          );
         const hasCode = /(?:उत्तर\s*|सही\s*)?(?:कूट|कोड|Code|Codes)/i.test(current.text);
         const hasAnswer = /^\s*(?:Answer|Ans|उत्तर)\s*[:.-]/im.test(current.text);
 

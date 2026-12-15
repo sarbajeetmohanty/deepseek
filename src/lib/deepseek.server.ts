@@ -16,6 +16,7 @@ import { gtranslate, normalizeTranslated } from "./translate.functions";
 import { protectOptionsForTranslation } from "./normalize-options";
 import { latexToText } from "./latex-to-text";
 import { assembleHindiOutput, restoreMissingFifthOption } from "./hindi-output";
+import { limitOptions } from "./batch-options";
 import {
   sanitizeAiOutput,
   UNIFIED_SYSTEM_PROMPT_GK_NORMAL,
@@ -237,6 +238,7 @@ export async function solveWithDeepSeek({
   idx,
   subjectType,
   solutionLength,
+  optionCount = 4,
   signal,
 }: QuestionSolverOptions): Promise<SolveResult> {
   if (signal?.aborted) throw new Error("Question solving aborted");
@@ -291,6 +293,12 @@ export async function solveWithDeepSeek({
         ? UNIFIED_SYSTEM_PROMPT_GK_LONG
         : UNIFIED_SYSTEM_PROMPT_GK_NORMAL;
   const system = basePrompt + BREVITY_ADDENDUM;
+  // 5-option sets only. It goes in the user message, never the system prompt,
+  // so the cached system prefix is untouched. 4-option requests are unchanged.
+  const optionNote =
+    optionCount === 5
+      ? "\n\nGive exactly 5 options, A. to E. Keep the given options; if fewer than 5 are given, add one suitable option."
+      : "";
 
   let out = "";
   let apiCalls = 0;
@@ -307,7 +315,7 @@ export async function solveWithDeepSeek({
       const r = await callDeepSeek({
         apiKey,
         system,
-        user: `Solve and format the following MCQ:\n\n${forModel}`,
+        user: `Solve and format the following MCQ:\n\n${forModel}${optionNote}`,
         maxTokens,
         signal,
       });
@@ -378,12 +386,16 @@ export async function solveWithDeepSeek({
         // Keep the English answer rather than failing the question outright.
       }
     }
-  } else {
+  } else if (optionCount === 5) {
     // English questions keep the model's text; only a dropped fifth option is restored.
     out = restoreMissingFifthOption(out, cleaned);
   }
 
-  return { text: sanitizeAiOutput(latexToText(out), idx, subjectType), apiCalls };
+  // The chosen option count decides: 4 -> an extra E. is removed (unless it is the answer).
+  return {
+    text: limitOptions(sanitizeAiOutput(latexToText(out), idx, subjectType), optionCount),
+    apiCalls,
+  };
 }
 
 // Backward-compatible aliases. Nothing in the app imports these today, but they

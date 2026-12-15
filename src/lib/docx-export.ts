@@ -19,6 +19,7 @@ import {
   splitHorizontalOptions,
   isOptionCodeLine,
 } from "./normalize-options";
+import { splitPassage } from "./batch-options";
 
 const FONT = "Noto Sans Devanagari";
 
@@ -770,7 +771,14 @@ export async function downloadBatchAsDocx(
   for (let i = 0; i < valid.length; i++) {
     const q = valid[i];
     try {
-      body.push(...parseFormatted(q.formatted_output as string, isMath));
+      // Subjective sets: the reading passage goes above the question, as written.
+      const { passage, body: questionText } = splitPassage(q.formatted_output as string);
+      if (passage) {
+        for (const para of passage.split(/\n+/).filter((l) => l.trim())) {
+          body.push(new Paragraph({ spacing: { after: 120 }, children: [run(para.trim())] }));
+        }
+      }
+      body.push(...parseFormatted(questionText, isMath));
     } catch (e) {
       console.error("docx parseFormatted failed", e);
       body.push(new Paragraph({ children: [run("[Skipped: could not render this question]")] }));

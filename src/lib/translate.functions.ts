@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { splitPassage, withPassage } from "./batch-options";
 import {
   normalizeOptionsInText,
   normalizeAnswerInText,
@@ -270,7 +271,7 @@ export const translateBatchToOpposite = createServerFn({ method: "POST" })
     let devanagariCount = 0;
     let latinCount = 0;
     for (const r of rows) {
-      const text = r.formatted_output ?? "";
+      const text = splitPassage(r.formatted_output ?? "").body;
       const match = text.match(/\b(?:Solution|हल|समाधान)\s*:/i);
       const questionPrefix = match ? text.slice(0, match.index) : text;
       devanagariCount += (questionPrefix.match(/[\u0900-\u097F]/g) || []).length;
@@ -283,16 +284,26 @@ export const translateBatchToOpposite = createServerFn({ method: "POST" })
     const majorityTarget: "en" | "hi" = isHindiSource ? "en" : "hi";
 
     const translated = await mapLimit(rows, 8, async (r) => {
-      const src = (r.formatted_output ?? "").trim();
-      if (!src) return { idx: r.idx, formatted_output: "" };
+      const full = (r.formatted_output ?? "").trim();
+      if (!full) return { idx: r.idx, formatted_output: "" };
+      // A reading passage is translated as plain prose, apart from the question
+      // formatter, then put back above the question.
+      const { passage, body } = splitPassage(full);
+      const src = body.trim();
       try {
         const textToTranslate = majorityTarget === "hi" ? protectOptionsForTranslation(src) : src;
-        const out = await gtranslate(textToTranslate, "auto", majorityTarget);
-        return { idx: r.idx, formatted_output: normalizeTranslated(out, r.idx) };
+        const [out, passageOut] = await Promise.all([
+          gtranslate(textToTranslate, "auto", majorityTarget),
+          passage ? gtranslate(passage, "auto", majorityTarget).catch(() => passage) : null,
+        ]);
+        return {
+          idx: r.idx,
+          formatted_output: withPassage(normalizeTranslated(out, r.idx), passageOut),
+        };
       } catch (e) {
         console.error("translate failed for idx", r.idx, e);
         // Fall back to the original so the download never fully fails.
-        return { idx: r.idx, formatted_output: src };
+        return { idx: r.idx, formatted_output: full };
       }
     });
     return { questions: translated, targetLang: majorityTarget };

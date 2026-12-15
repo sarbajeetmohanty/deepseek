@@ -5,6 +5,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { createBatch, deleteBatch } from "@/lib/batches.functions";
 import { getMyQuota } from "@/lib/quotas.functions";
 import { parseQuestions } from "@/lib/parse-questions";
+import { parseSubjective } from "@/lib/batch-options";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
@@ -50,8 +51,11 @@ function Dashboard() {
   const { userId } = Route.useRouteContext();
   const [title, setTitle] = useState("");
   const [rawText, setRawText] = useState("");
-  const [subjectType, setSubjectType] = useState<"gk_english" | "math">("gk_english");
+  const [subjectType, setSubjectType] = useState<"gk_english" | "math" | "subjective">(
+    "gk_english",
+  );
   const [solutionLength, setSolutionLength] = useState<"normal" | "long">("normal");
+  const [optionCount, setOptionCount] = useState<4 | 5>(4);
 
   const { data: batches, error: batchesErr } = useQuery({
     queryKey: ["batches", userId],
@@ -81,6 +85,7 @@ function Dashboard() {
           rawText,
           subjectType,
           solutionLength,
+          optionCount,
         },
       }),
     onSuccess: (res) => {
@@ -110,7 +115,9 @@ function Dashboard() {
     staleTime: 30_000,
     retry: 1,
   });
-  const detected = rawText.trim() ? parseQuestions(rawText).length : 0;
+  const detected = rawText.trim()
+    ? (subjectType === "subjective" ? parseSubjective(rawText) : parseQuestions(rawText)).length
+    : 0;
   const remaining =
     quota?.limit === null || quota?.limit === undefined
       ? null
@@ -198,6 +205,16 @@ function Dashboard() {
                 >
                   Math
                 </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={subjectType === "subjective" ? "default" : "outline"}
+                  onClick={() => setSubjectType("subjective")}
+                  className="flex-1"
+                  title="Reading passage sets: the paragraph at the top is kept"
+                >
+                  Subjective
+                </Button>
               </div>
             </div>
             <div className="space-y-2">
@@ -220,6 +237,29 @@ function Dashboard() {
                   className="flex-1"
                 >
                   Long (detailed)
+                </Button>
+              </div>
+            </div>
+            <div className="space-y-2">
+              <Label className="text-xs font-medium">Options</Label>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={optionCount === 4 ? "default" : "outline"}
+                  onClick={() => setOptionCount(4)}
+                  className="flex-1"
+                >
+                  4 options
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={optionCount === 5 ? "default" : "outline"}
+                  onClick={() => setOptionCount(5)}
+                  className="flex-1"
+                >
+                  5 options
                 </Button>
               </div>
             </div>
